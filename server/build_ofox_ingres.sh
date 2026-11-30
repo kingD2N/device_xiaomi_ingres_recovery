@@ -305,6 +305,15 @@ fi
 # Rapikan teks sambutan (bahasa Indonesia) supaya titik dua sejajar
 [ -f "$DEVICE_PATH/patches/ofox_rapikan_welcome.py" ] && python3 "$DEVICE_PATH/patches/ofox_rapikan_welcome.py" bootable/recovery
 
+# Tampilan 120: GUI 120 FPS (TW_FRAMERATE di BoardConfig tidak dibaca source fox_12.1, bawaan 30)
+# + catat mode panel (Hz) ke recovery.log. Cek di recovery: grep ingres-120 /tmp/recovery.log
+DISPLAY120="GUI 30 FPS"
+if [ -f "$DEVICE_PATH/patches/recovery_display_120.py" ]; then
+  D120_OUT=$(python3 "$DEVICE_PATH/patches/recovery_display_120.py" bootable/recovery 2>&1)
+  echo "$D120_OUT"
+  case "$D120_OUT" in *": GUI 120 FPS |"*) DISPLAY120="GUI 120 FPS" ;; esac
+fi
+
 # ------------------------------------------------------------------ 4. lunch
 say "4/6 lunch"
 # shellcheck disable=SC1091
@@ -351,5 +360,5 @@ RZIP=$(grep -a -m1 '^Recovery zip:' "$LOG" 2>/dev/null | sed 's/^Recovery zip:[[
 [ -f "$RZIP" ] && gofile_upload "$RZIP"
 upload_log
 
-say "SELESAI ✓  ($MANIFEST | $VARIANT | Haptic: $HAPTIC_MENU, HAL $HAPTIC_HAL)"
+say "SELESAI ✓  ($MANIFEST | $VARIANT | Haptic: $HAPTIC_MENU, HAL $HAPTIC_HAL | $DISPLAY120)"
 echo "Link GoFile juga tersimpan di: $WORK/gofile-links.txt"
