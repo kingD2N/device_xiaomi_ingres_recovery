@@ -134,6 +134,24 @@ echo "Log lengkap: $LOG"
 df -h "$WORK" | tail -1
 free -h | head -2
 
+# Soong (lunch/build) minta batas file terbuka >= 16000. Naikkan soft limit ke batas
+# maksimal (hard); kalau hard limit server-nya sendiri kecil, berhenti sekarang dengan
+# penjelasan, bukan gagal di tengah build.
+ulimit -n "$(ulimit -Hn)" 2>/dev/null
+NOFILE=$(ulimit -n)
+echo "Batas file terbuka: $NOFILE (hard $(ulimit -Hn))"
+if [ "$NOFILE" != unlimited ] && [ "$NOFILE" -lt 16000 ]; then
+  warn "Batas file terbuka di sesi ini cuma $NOFILE, soong butuh >= 16000 (build pasti gagal)."
+  cat <<'EOT'
+Penyebab: sesi byobu/terminal ini dibuka dengan batas kecil (atur server, bukan source).
+Cek:  ulimit -Hn   di sesi byobu, lalu di tab Termius baru (login SSH baru, di luar byobu).
+  - Tab baru lebih besar  -> byobu lama mewarisi batas lama. Saat TIDAK ada build jalan,
+    tutup byobu (byobu kill-server), login lagi, lalu build ulang.
+  - Tab baru juga 1024    -> batas diatur pemilik server; minta naikkan nofile >= 16384.
+EOT
+  die "Batas file terbuka terlalu kecil ($NOFILE)"
+fi
+
 # ------------------------------------------------------------------ 1. Sync
 # Server meminta cookie Google (android.googlesource.com) untuk repo/git. Kalau file
 # ~/.gitcookies sudah ada tapi belum dipasang di git, pasang; kalau belum ada, berhenti
@@ -236,7 +254,11 @@ HAPTIC_MENU="Getar biasa"
 if [ -n "$HAPTIC_DIR" ]; then
   for P in "$PATCH_ROOT/$HAPTIC_DIR"/*.patch; do
     [ -f "$P" ] || continue
-    if git -C bootable/recovery apply -R --check "$P" 2>/dev/null; then
+    # Source dari build sebelumnya: patch sudah ada lalu ditambah tambalan lain (thread HAL,
+    # 120 FPS), jadi cek -R tidak cocok lagi. Penanda [ofox-haptics] = sudah terpasang.
+    if grep -q 'ofox-haptics' bootable/recovery/minuitwrp/events.cpp 2>/dev/null; then
+      echo "$(basename "$P") sudah terpasang (dari build sebelumnya)"; HAPTIC_MENU="Menu Haptic feedback"
+    elif git -C bootable/recovery apply -R --check "$P" 2>/dev/null; then
       echo "$(basename "$P") sudah terpasang"; HAPTIC_MENU="Menu Haptic feedback"
     elif git -C bootable/recovery apply --check "$P" 2>/dev/null; then
       git -C bootable/recovery apply "$P" && { echo "Diterapkan: $(basename "$P")"; HAPTIC_MENU="Menu Haptic feedback"; }
