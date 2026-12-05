@@ -242,7 +242,9 @@ BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD := $(strip $(shell cat $(DEVIC
 TW_LOAD_VENDOR_MODULES := "fts_touch_spi.ko xiaomi_touch.ko"
 
 # The path to a temperature sensor
-TW_CUSTOM_CPU_TEMP_PATH := "/sys/devices/virtual/thermal/thermal_zone50/temp"
+# Diisi ingres_cputemp.sh (zona dicari dari namanya: cpu_therm, atau rata-rata cpu-*-*),
+# supaya cocok untuk kernel 5.10 (dulu thermal_zone50) dan kernel 6.6.
+TW_CUSTOM_CPU_TEMP_PATH := "/dev/ingres_cpu_temp"
 
 # Namespace definition for librecovery_updater
 SOONG_CONFIG_NAMESPACES += ufsbsg
