@@ -58,6 +58,8 @@ on fs
 on init
     start vendor.qseecomd
     start boot-hal-1-2
+    # Suhu CPU recovery: zona thermal dicari dari namanya (nomor zona beda di kernel 5.10/6.6)
+    start ingres_cputemp
 
 on boot
     setprop sys.usb.config adb
@@ -76,6 +78,13 @@ on property:twrp.modules.loaded=true
 on property:vendor.sys.listeners.registered=true
     start keymaster-4-1
     start gatekeeper-1-0
+
+service ingres_cputemp /system/bin/sh /system/bin/ingres_cputemp.sh
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
 
 service vendor.qseecomd /vendor/bin/qseecomd
     socket notify-topology stream 660 system drmrpc
