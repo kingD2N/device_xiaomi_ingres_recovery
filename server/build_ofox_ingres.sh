@@ -135,8 +135,37 @@ df -h "$WORK" | tail -1
 free -h | head -2
 
 # ------------------------------------------------------------------ 1. Sync
+# Server meminta cookie Google (android.googlesource.com) untuk repo/git. Kalau file
+# ~/.gitcookies sudah ada tapi belum dipasang di git, pasang; kalau belum ada, berhenti
+# sekarang dengan petunjuk (bukan 3x sync gagal). Isi cookie tidak pernah ditampilkan.
+cek_cookie() {
+  local cf
+  cf=$(git config --global --get http.cookiefile 2>/dev/null)
+  cf="${cf/#\~/$HOME}"
+  if [ -n "$cf" ] && [ -s "$cf" ]; then
+    echo "Cookie googlesource: terpasang ($cf)"
+    return 0
+  fi
+  if [ -s "$HOME/.gitcookies" ]; then
+    git config --global http.cookiefile "$HOME/.gitcookies"
+    chmod 600 "$HOME/.gitcookies" 2>/dev/null
+    echo "Cookie googlesource: ~/.gitcookies dipasang ke git (http.cookiefile)"
+    return 0
+  fi
+  warn "Cookie Google untuk android.googlesource.com belum ada di server - sync OrangeFox pasti gagal."
+  cat <<'EOT'
+Cara memasang (sekali saja, dari HP):
+  1. Buka https://android.googlesource.com/new-password di browser, login akun Google.
+  2. Salin seluruh perintah yang muncul (bagian bash/zsh), tempel di Termius, Enter.
+     (perintah itu membuat ~/.gitcookies dan mengatur git otomatis)
+  3. Jalankan build OrangeFox lagi dari rom-menu.sh (pilih of).
+EOT
+  die "Cookie googlesource belum dipasang"
+}
+
 if [ "${RESYNC:-0}" = "1" ] || [ ! -f "$SRC/build/envsetup.sh" ]; then
   say "1/6 Sync source OrangeFox $MANIFEST (pertama kali agak lama)"
+  cek_cookie
   rm -rf "$WORK/sync"
   git clone -q "$SYNC_URL" "$WORK/sync" || die "Clone repo sync gagal"
   echo "Commit sync: $(git -C "$WORK/sync" log -1 --format='%h %cI %s')"
