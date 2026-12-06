@@ -365,6 +365,10 @@ if [ -f "$DEVICE_PATH/patches/recovery_display_120.py" ]; then
   case "$D120_OUT" in *": GUI 120 FPS |"*) DISPLAY120="GUI 120 FPS" ;; esac
 fi
 
+# Pemuat modul: /vendor_dlkm dulu (ROM kernel 6.6). Tanpa ini /vendor ROM di-mount di atas
+# /vendor recovery -> getar kadang hilang + "Gagal melepas '/vendor' (busy)".
+[ -f "$DEVICE_PATH/patches/recovery_modules_dlkm_first.py" ] && python3 "$DEVICE_PATH/patches/recovery_modules_dlkm_first.py" bootable/recovery
+
 # ------------------------------------------------------------------ 4. lunch
 say "4/6 lunch"
 # shellcheck disable=SC1091
