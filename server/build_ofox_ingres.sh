@@ -172,10 +172,11 @@ cek_cookie() {
   fi
   warn "Cookie Google untuk android.googlesource.com belum ada di server - sync OrangeFox pasti gagal."
   cat <<'EOT'
-Cara memasang (sekali saja, dari HP):
-  1. Buka https://android.googlesource.com/new-password di browser, login akun Google.
-  2. Salin seluruh perintah yang muncul (bagian bash/zsh), tempel di Termius, Enter.
-     (perintah itu membuat ~/.gitcookies dan mengatur git otomatis)
+Cara memasang (sekali saja per akun server):
+  1. Buka https://www.googlesource.com/new-password di browser, login akun Google.
+  2. Di Termius jalankan (cookie ditempel saat diminta, tidak tampil di layar):
+       bash <(curl -fsSL https://raw.githubusercontent.com/kingD2N/Device_ingres_aospa/main/termius/gitcookies.sh)
+     Jangan menempel perintah bawaan Google: cookie-nya ikut tampil di layar/riwayat.
   3. Jalankan build OrangeFox lagi dari rom-menu.sh (pilih of).
 EOT
   die "Cookie googlesource belum dipasang"
