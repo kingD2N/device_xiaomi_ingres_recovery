@@ -108,7 +108,14 @@ gofile_upload() {
   # $1 = file. Cetak link download. Return 1 kalau gagal.
   local f="$1" resp link
   [ -f "$f" ] || return 1
-  resp=$(curl -s --retry 3 -F "file=@$f" https://upload.gofile.io/uploadfile) || return 1
+  # upload.gofile.io sering "Error selecting upload server" -> coba server regional
+  local h
+  for h in upload upload-ap-sgp upload-ap-hkg upload-eu-par upload-na-phx; do
+    resp=$(curl -sS --retry 3 --retry-delay 10 --connect-timeout 30 -F "file=@$f" "https://$h.gofile.io/uploadfile" 2>&1)
+    case "$resp" in *'"status":"ok"'*) break ;; esac
+    warn "GoFile $h gagal: $(printf '%s' "$resp" | tr '\n' ' ' | head -c 160) - coba server lain"
+    sleep 5
+  done
   link=$(printf '%s' "$resp" | python3 -c 'import sys,json
 try:
     d=json.load(sys.stdin); print(d["data"]["downloadPage"] if d.get("status")=="ok" else "")
