@@ -160,45 +160,62 @@ EOT
 fi
 
 # ------------------------------------------------------------------ 1. Sync
-# Server meminta cookie Google (android.googlesource.com) untuk repo/git. Kalau file
-# ~/.gitcookies sudah ada tapi belum dipasang di git, pasang; kalau belum ada, beri petunjuk
-# dan kembalikan 1 (bukan 3x sync gagal). Isi cookie tidak pernah ditampilkan.
+# Launcher "repo" bawaan server (fork Shra1V32) memaksa cookie googlesource, jadi tanpa cookie
+# repo init/sync OrangeFox gagal; di GitHub Actions launcher-nya resmi, makanya lancar. Sama
+# seperti skrip build ROM: setiap "repo init" (dipanggil orangefox_sync.sh) diarahkan ke
+# git-repo resmi Gerrit lewat pembungkus di $WORK/bin. Cookie tidak wajib lagi.
+REPO_GIT="https://github.com/GerritCodeReview/git-repo.git"
+pasang_repo_resmi() {
+  local real="" bin="$WORK/bin"
+  real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$bin" | paste -sd:) command -v repo 2>/dev/null)
+  if [ -z "$real" ]; then
+    mkdir -p "$WORK/repo-launcher"
+    curl -fsSL -o "$WORK/repo-launcher/repo" https://raw.githubusercontent.com/GerritCodeReview/git-repo/main/repo \
+      && chmod +x "$WORK/repo-launcher/repo" || die "Gagal mengunduh launcher repo"
+    real="$WORK/repo-launcher/repo"
+  fi
+  mkdir -p "$bin"
+  cat > "$bin/repo" <<EOR
+#!/usr/bin/env bash
+# dibuat build_ofox_ingres.sh: repo init selalu memakai git-repo resmi (tanpa cookie googlesource)
+if [ "\${1:-}" = init ]; then
+  shift
+  exec "$real" init --repo-url=$REPO_GIT --repo-branch=main --no-repo-verify "\$@"
+fi
+exec "$real" "\$@"
+EOR
+  chmod +x "$bin/repo"
+  case ":$PATH:" in *":$bin:"*) ;; *) export PATH="$bin:$PATH" ;; esac
+  echo "repo: launcher $real, init memakai git-repo resmi Gerrit"
+  # alat repo dari launcher fork yang tertinggal di source lama -> hapus, diganti saat init
+  if [ -d "$SRC/.repo/repo/.git" ] && ! git -C "$SRC/.repo/repo" config remote.origin.url 2>/dev/null | grep -q GerritCodeReview; then
+    rm -rf "$SRC/.repo/repo"
+    echo "repo: alat repo lama (fork) di $SRC dihapus"
+  fi
+}
+
+# Cookie googlesource opsional (hanya menambah kuota kalau sync kena batas 429).
+# Kalau ~/.gitcookies ada tapi belum dipasang di git, pasang. Isi cookie tidak pernah ditampilkan.
 cek_cookie() {
   local cf
   cf=$(git config --global --get http.cookiefile 2>/dev/null)
   cf="${cf/#\~/$HOME}"
   if [ -n "$cf" ] && [ -s "$cf" ]; then
     echo "Cookie googlesource: terpasang ($cf)"
-    return 0
-  fi
-  if [ -s "$HOME/.gitcookies" ]; then
+  elif [ -s "$HOME/.gitcookies" ]; then
     git config --global http.cookiefile "$HOME/.gitcookies"
     chmod 600 "$HOME/.gitcookies" 2>/dev/null
     echo "Cookie googlesource: ~/.gitcookies dipasang ke git (http.cookiefile)"
-    return 0
+  else
+    echo "Cookie googlesource: tidak ada (tidak wajib)"
   fi
-  warn "Cookie Google untuk android.googlesource.com belum ada di server - sync OrangeFox pasti gagal."
-  cat <<'EOT'
-Cara memasang (sekali saja per akun server):
-  1. Buka https://www.googlesource.com/new-password di browser, login akun Google.
-  2. Di Termius jalankan (cookie ditempel saat diminta, tidak tampil di layar):
-       bash <(curl -fsSL https://raw.githubusercontent.com/kingD2N/Device_ingres_aospa/main/termius/gitcookies.sh)
-     Jangan menempel perintah bawaan Google: cookie-nya ikut tampil di layar/riwayat.
-  3. Jalankan build OrangeFox lagi dari rom-menu.sh (pilih of).
-EOT
-  return 1
+  return 0
 }
-
-# Sync ulang diminta tapi cookie belum ada: kalau source lama masih utuh, build tetap jalan
-# memakai source itu (sync ulang dilewati), daripada berhenti tanpa hasil.
-if [ "${RESYNC:-0}" = "1" ] && [ -f "$SRC/build/envsetup.sh" ] && ! cek_cookie; then
-  warn "Sync ulang dilewati karena cookie belum ada -- build lanjut memakai source $MANIFEST yang sudah ada."
-  RESYNC=0
-fi
 
 if [ "${RESYNC:-0}" = "1" ] || [ ! -f "$SRC/build/envsetup.sh" ]; then
   say "1/6 Sync source OrangeFox $MANIFEST (pertama kali agak lama)"
-  cek_cookie || die "Cookie googlesource belum dipasang (source $MANIFEST belum ada di akun ini)"
+  pasang_repo_resmi
+  cek_cookie
   rm -rf "$WORK/sync"
   git clone -q "$SYNC_URL" "$WORK/sync" || die "Clone repo sync gagal"
   echo "Commit sync: $(git -C "$WORK/sync" log -1 --format='%h %cI %s')"
@@ -209,7 +226,15 @@ if [ "${RESYNC:-0}" = "1" ] || [ ! -f "$SRC/build/envsetup.sh" ]; then
     warn "Sync belum lengkap (percobaan $i/3), ulang 30 detik lagi..."
     sleep 30
   done
-  [ "$ok" = 1 ] || die "Sync gagal: $SRC/build/envsetup.sh tidak ada"
+  if [ "$ok" != 1 ]; then
+    cat <<'EOT'
+Kalau di log ada "429", "RESOURCE_EXHAUSTED" atau "Quota", googlesource membatasi IP server.
+Pasang cookie (sekali per akun server), lalu build lagi:
+  1. Buka https://www.googlesource.com/new-password di browser, login akun Google.
+  2. bash <(curl -fsSL https://raw.githubusercontent.com/kingD2N/Device_ingres_aospa/main/termius/gitcookies.sh)
+EOT
+    die "Sync gagal: $SRC/build/envsetup.sh tidak ada"
+  fi
 else
   say "1/6 Source $MANIFEST sudah ada -- sync dilewati (RESYNC=1 untuk sync ulang)"
 fi
