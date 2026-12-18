@@ -21,7 +21,15 @@
 #     NOMOR_PATCH : 1..10
 #  Source yang sudah di-sync dipakai lagi di build berikutnya (tidak sync ulang).
 #  Paksa sync ulang:  RESYNC=1 bash build_ofox_ingres.sh
+#
+#  Hasil akhir = zip rilis resmi OrangeFox (OrangeFox-R12.0_<patch>_<varian>-Unofficial-ingres.zip,
+#  ditandatangani, sama seperti workflow GitHub) + recovery.img, disalin ke ~/ofox-ingres.
+#  Zip rilis saja dari recovery.img yang sudah ada (tanpa build ulang):
+#     bash build_ofox_ingres.sh zip [recovery-xxx.img] [NOMOR_PATCH]
 # ==============================================================================
+
+MODE_ZIP=0; ZIP_IMG=""; ZIP_PATCH=""
+if [ "${1:-}" = zip ]; then MODE_ZIP=1; ZIP_IMG="${2:-}"; ZIP_PATCH="${3:-}"; set --; fi
 
 MANIFEST="${1:-fox_12.1}"
 TREE_BRANCH="${2:-OFOX}"
@@ -49,13 +57,17 @@ pick() {
   done
 }
 
-if [ $# -eq 0 ] && [ -t 0 ]; then
+if [ $# -eq 0 ] && [ -t 0 ] && [ "$MODE_ZIP" = 0 ]; then
   printf '\033[1;32m'
   echo '=================================================='
   echo '   OrangeFox Recovery -- ingres (POCO F4 GT)'
   echo '   Build di server + upload ke GoFile  | kingD2N'
   echo '=================================================='
   printf '\033[0m'
+  pick "Aksi" 1 "Build    (recovery.img + zip rilis resmi)" "Zip      (zip rilis dari recovery.img terakhir, tanpa build)"
+  [ "$PICKED" = "Zip" ] && MODE_ZIP=1
+fi
+if [ $# -eq 0 ] && [ -t 0 ] && [ "$MODE_ZIP" = 0 ]; then
   pick "Manifest OrangeFox" 1 "fox_12.1   (Android 12, versi utama: getar + efek haptic teruji)" "fox_16.0   (Android 16)" "fox_14.1   (Android 14, eksperimental)"
   MANIFEST="$PICKED"
   pick "Branch device tree ingres" 1 "OFOX       (versi utama: haptic, foto About, dll.)" "OFOX_New   (sama dengan OFOX, untuk uji coba)" "BETA"
@@ -133,6 +145,54 @@ upload_log() {
   say "Upload log build ke GoFile (kirim link/log ini ke Claude kalau gagal)"
   gofile_upload "$LOG" || warn "Log tetap ada di server: $LOG"
 }
+
+# ------------------------------------------------------------------ Zip rilis
+# Zip rilis format resmi OrangeFox (lihat server/ofox_zip_rilis.sh). Script perakit diambil dari
+# device tree; kalau branch tree belum punya, diunduh dari branch OFOX.
+ZIPPER_URL="https://raw.githubusercontent.com/kingD2N/device_xiaomi_ingres_recovery/OFOX/server/ofox_zip_rilis.sh"
+rakit_zip_rilis() {
+  # $1 = recovery.img, $2 = varian, $3 = patch, $4 = prop.default (boleh kosong). Hasil: $ZIP_RILIS
+  local z="$SRC/$DEVICE_PATH/server/ofox_zip_rilis.sh" out
+  if [ ! -f "$z" ]; then
+    z="$WORK/bin/ofox_zip_rilis.sh"; mkdir -p "$WORK/bin"
+    curl -fsSL -o "$z.new" "$ZIPPER_URL?t=$(date +%s)" && bash -n "$z.new" && mv -f "$z.new" "$z"
+  fi
+  [ -f "$z" ] || { warn "Script perakit zip tidak bisa diambil"; return 1; }
+  out=$(bash "$z" "$1" "$SRC" "$WORK" "$2" "$3" "$4" 2>&1)
+  printf '%s\n' "$out" | grep -v '^ZIP_RILIS='
+  ZIP_RILIS=$(printf '%s\n' "$out" | sed -n 's/^ZIP_RILIS=//p' | tail -n1)
+  [ -f "$ZIP_RILIS" ]
+}
+
+if [ "$MODE_ZIP" = 1 ]; then
+  [ -n "$ZIP_IMG" ] || ZIP_IMG=$(ls -t "$WORK"/recovery-*.img 2>/dev/null | head -n1)
+  [ -f "$ZIP_IMG" ] || { echo "Tidak ada recovery-*.img di $WORK. Build OrangeFox dulu."; exit 1; }
+  B=$(basename "$ZIP_IMG" .img)
+  M=$(printf '%s' "$B" | sed -n 's/^recovery-\(fox_[0-9.]*\)-.*/\1/p'); MANIFEST="${M:-$MANIFEST}"
+  V=$(printf '%s' "$B" | sed -n 's/^recovery-fox_[0-9.]*-\([A-Za-z]*\)-.*/\1/p'); VARIANT="${V:-$VARIANT}"
+  ST=$(printf '%s' "$B" | sed -n 's/.*-\([0-9]\{8\}-[0-9]\{4\}\)$/\1/p')
+  SRC="$WORK/$MANIFEST"
+  # nomor patch: argumen ke-3, atau dari baris judul log build yang sama
+  P="$ZIP_PATCH"
+  [ -n "$P" ] || P=$(head -c 8000 "$WORK/build-$MANIFEST-$ST.log" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' \
+                    | sed -n 's/.*| patch \([0-9][0-9]*\) |.*/\1/p' | head -n1)
+  if [ -z "$P" ]; then
+    if [ -t 0 ]; then pick "Nomor patch recovery ini (akhiran versi, mis. R12.0_10)" 10 1 2 3 4 5 6 7 8 9 10; P="$PICKED"
+    else P="$PATCH_VERSION"; fi
+  fi
+  LOG="$WORK/zip-rilis-$STAMP.log"
+  exec > >(tee -a "$LOG") 2>&1
+  say "Zip rilis OrangeFox dari $(basename "$ZIP_IMG") | $MANIFEST | $VARIANT | patch $P"
+  [ -d "$SRC/vendor/recovery" ] || { echo "Source $SRC tidak ada (dibutuhkan file installer OrangeFox)."; exit 1; }
+  ROUT="$SRC/out/target/product/$DEVICE_NAME"
+  PROP=""; cmp -s "$ROUT/recovery.img" "$ZIP_IMG" && [ -f "$ROUT/recovery/root/prop.default" ] && PROP="$ROUT/recovery/root/prop.default"
+  rakit_zip_rilis "$ZIP_IMG" "$VARIANT" "$P" "$PROP" || { echo "Gagal membuat zip rilis"; exit 1; }
+  say "Upload zip rilis ke GoFile"
+  gofile_upload "$ZIP_RILIS" || warn "Zip tetap ada di server: $ZIP_RILIS"
+  say "SELESAI ✓  $(basename "$ZIP_RILIS")"
+  echo "Lokasi: $ZIP_RILIS (+ .md5)"
+  exit 0
+fi
 
 mkdir -p "$WORK"
 exec > >(tee -a "$LOG") 2>&1
@@ -437,6 +497,9 @@ fi
 
 # ------------------------------------------------------------------ 5. Build
 say "5/6 Build recovery (-j$JOBS)"
+# zip lama di out/ dibuang supaya yang diunggah pasti hasil build ini
+rm -f "$SRC/out/target/product/$DEVICE_NAME"/OrangeFox-*.zip "$SRC/out/target/product/$DEVICE_NAME"/OrangeFox-*.zip.md5
+command -v zip >/dev/null 2>&1 || warn "Perintah 'zip' tidak ada di server: zip rilis dirakit ofox_zip_rilis.sh setelah build"
 START=$(date +%s)
 mka adbd recoveryimage -j"$JOBS"
 RC=$?
@@ -447,13 +510,25 @@ echo "Lama build: $(( ($(date +%s) - START) / 60 )) menit"
 say "6/6 Upload hasil ke GoFile"
 OUT="$SRC/out/target/product/$DEVICE_NAME"
 RIMG="$OUT/recovery.img"
-RZIP=$(grep -a -m1 '^Recovery zip:' "$LOG" 2>/dev/null | sed 's/^Recovery zip:[[:space:]]*//')
+# baris log OrangeFox berwarna ("\e[..mRecovery zip:\e[0m ...") -> buang kode warna dulu
+RZIP=$(sed 's/\x1b\[[0-9;]*m//g' "$LOG" 2>/dev/null | grep -a -m1 '^Recovery zip:' | sed 's/^Recovery zip:[[:space:]]*//')
 [ -f "$RZIP" ] || RZIP=$(ls -t "$OUT"/OrangeFox-*.zip 2>/dev/null | head -n1)
 [ -f "$RIMG" ] || [ -f "$RZIP" ] || die "Build selesai tapi recovery.img / zip OrangeFox tidak ditemukan di $OUT"
+if [ ! -f "$RZIP" ]; then
+  warn "OrangeFox tidak membuat zip sendiri. Jejak di log:"
+  sed 's/\x1b\[[0-9;]*m//g' "$LOG" | grep -a -E 'Creating the OrangeFox zip|Running ZIP command|zip: |command not found|java-8 cannot|Skip creating recovery zip|I cannot find magiskboot' | tail -n 8
+  echo "Zip rilis dirakit dari recovery.img (format sama dengan workflow GitHub)..."
+  PROP=""; [ -f "$OUT/recovery/root/prop.default" ] && PROP="$OUT/recovery/root/prop.default"
+  rakit_zip_rilis "$RIMG" "$VARIANT" "$PATCH_VERSION" "$PROP" && RZIP="$ZIP_RILIS" || warn "Zip rilis gagal dibuat, hanya recovery.img yang diunggah"
+elif [ "$(dirname "$(readlink -f "$RZIP")")" != "$(readlink -f "$WORK")" ]; then
+  cp -f "$RZIP" "$WORK/" && RZIP="$WORK/$(basename "$RZIP")"
+  ( cd "$WORK" && md5sum "$(basename "$RZIP")" > "$(basename "$RZIP").md5" )
+fi
 : > "$WORK/gofile-links.txt"
-[ -f "$RIMG" ] && { cp -f "$RIMG" "$WORK/recovery-$MANIFEST-$VARIANT-$STAMP.img"; gofile_upload "$WORK/recovery-$MANIFEST-$VARIANT-$STAMP.img"; }
 [ -f "$RZIP" ] && gofile_upload "$RZIP"
+[ -f "$RIMG" ] && { cp -f "$RIMG" "$WORK/recovery-$MANIFEST-$VARIANT-$STAMP.img"; gofile_upload "$WORK/recovery-$MANIFEST-$VARIANT-$STAMP.img"; }
 upload_log
+[ -f "$RZIP" ] && echo "Zip rilis: $RZIP"
 
 say "SELESAI ✓  ($MANIFEST | $VARIANT | Haptic: $HAPTIC_MENU, HAL $HAPTIC_HAL | $DISPLAY120)"
 echo "Link GoFile juga tersimpan di: $WORK/gofile-links.txt"
